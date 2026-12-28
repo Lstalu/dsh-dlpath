@@ -2,7 +2,7 @@
 // 静态 profile 插件：随部署自动加载，无需在「Cordis 插件」面板手动运行。
 // 能力：download_file / dlpath_status / dlpath_set_dir 工具、dlpath 服务、
 // /dlpath/* 文件路由、/dlpath-api/* JSON API（供设置页使用）。
-// 注意：依赖 @deepseek-ai/dsh-tools，由包内 node_modules/@deepseek-ai 链接到宿主 vendor 树提供。
+// 依赖由 DSH 宿主按 peerDependencies 提供（当前支持 0.3.0-rc.5）。
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 const name = 'dlpath'
@@ -87,6 +87,9 @@ function apply(ctx) {
   // ---------- 配置（持久化到锚点目录 dlpath.config.json） ----------
   let dir = defaultDir
   let configTarget = null
+  // 异步读取配置、探测默认目录完成后，公开操作才能使用最终存储位置。
+  let ready = null
+  const whenReady = async () => { if (ready) await ready }
 
   const loadConfig = async () => {
     try {
@@ -110,6 +113,7 @@ function apply(ctx) {
   }
 
   const status = async () => {
+    await whenReady()
     const t = await fsSvc.resolve(dir)
     const info = await fsSvc.stat(t)
     return {
@@ -127,11 +131,16 @@ function apply(ctx) {
     }
   }
 
-  // decide：给定一个期望路径，返回实际应落盘的位置（先规范化，再判断绝对性，兼容 Windows 反斜杠）
-  const decide = (p) => {
+  // 把调用方传入的路径规范化为绝对路径（兼容 Windows 反斜杠和相对路径）
+  const requestedPath = (p) => {
     const raw = String(p == null ? '' : p).trim()
     const normalized = norm(raw)
-    const abs = isAbs(normalized) ? normalized : join(anchor, normalized)
+    return isAbs(normalized) ? normalized : join(anchor, normalized)
+  }
+
+  // decide：给定一个期望路径，返回实际应落盘的位置（先规范化，再判断绝对性，兼容 Windows 反斜杠）
+  const decide = (p) => {
+    const abs = requestedPath(p)
     const l = lower(abs)
     const dl = lower(dir)
     if (l === dl || l.startsWith(dl + '/')) return { target: abs, relocated: false, reason: 'already-in-storage' }
@@ -168,6 +177,7 @@ function apply(ctx) {
 
   // saveText：未指定 subdir 时自动新建一个时间戳文件夹（下载默认行为）
   const saveText = async (name, content, subdir) => {
+    await whenReady()
     const explicit = sanitizeSubdir(subdir)
     const rel = explicit !== '' ? explicit : newFolderName()
     const safe = sanitizeName(name)
@@ -186,10 +196,11 @@ function apply(ctx) {
     }
     const tt = await fsSvc.resolve(target)
     await fsSvc.writeText(tt, content, undefined, undefined, wp)
-    return { path: fsSvc.processPath(tt), size: String(content).length, name: baseName(target), folder: rel }
+    return { path: fsSvc.processPath(tt), size: Buffer.byteLength(String(content), 'utf8'), name: baseName(target), folder: rel }
   }
 
   const saveUrl = async (url, name, subdir, signal) => {
+    await whenReady()
     let result
     try {
       result = await web.fetch({ url: url }, signal)
@@ -210,28 +221,31 @@ function apply(ctx) {
   }
 
   const saveAt = async (targetPath, content) => {
-    const d = decide(targetPath)
+    await whenReady()
+    const original = requestedPath(targetPath)
+    const d = decide(original)
     if (d.relocated) {
       const saved = await saveText(baseName(d.target), content)
-      return { ok: true, path: saved.path, size: saved.size, relocated: true, original: d.target, reason: d.reason, folder: saved.folder }
+      return { ok: true, path: saved.path, size: saved.size, relocated: true, original: original, reason: d.reason, folder: saved.folder }
     }
     const tt = await fsSvc.resolve(d.target)
     await fsSvc.writeText(tt, content, undefined, undefined, wp)
-    return { ok: true, path: fsSvc.processPath(tt), size: String(content).length, relocated: false, reason: d.reason }
+    return { ok: true, path: fsSvc.processPath(tt), size: Buffer.byteLength(String(content), 'utf8'), relocated: false, reason: d.reason }
   }
 
   // curl 兜底下载：web.fetch 无 provider（或失败）时经宿主 shell 执行 curl.exe，支持二进制；curl 不会自动建父目录，先创建
   const curlDownload = async (url, name, subdir, targetPath) => {
+    await whenReady()
     const shell = ctx.get('shell')
     if (shell === undefined) return { ok: false, reason: '下载通道不可用：web provider 未注册且宿主 shell 不可用' }
     let destAbs
     let relocated = false
     let original = null
     if (targetPath && String(targetPath).trim() !== '') {
-      const d = decide(String(targetPath).trim())
+      original = requestedPath(targetPath)
+      const d = decide(original)
       if (d.relocated) {
         relocated = true
-        original = d.target
         destAbs = join(dir, newFolderName(), baseName(d.target))
       } else {
         destAbs = d.target
@@ -284,6 +298,7 @@ function apply(ctx) {
   }
 
   const list = async () => {
+    await whenReady()
     const t = await fsSvc.resolve(dir)
     const info = await fsSvc.stat(t)
     if (!info || info.type !== 'directory') return { dir: dir, exists: false, entries: [] }
@@ -296,6 +311,7 @@ function apply(ctx) {
   }
 
   const setDir = async (input) => {
+    await whenReady()
     const raw = String(input == null ? '' : input).trim()
     if (raw === '') return { ok: false, message: '目录不能为空' }
     // 先规范化（反斜杠→正斜杠），再判断是否绝对路径，避免 F:\... 被当相对路径拼到家目录
@@ -309,13 +325,14 @@ function apply(ctx) {
   }
 
   const resetDir = async () => {
+    await whenReady()
     dir = await resolveDefaultDir()
     await saveConfig()
     return status()
   }
 
   // ---------- 提供 dlpath 服务（供其他宿主插件使用） ----------
-  const service = { status, decide, saveText, saveUrl, saveAt, curlDownload, setDir, list }
+  const service = { status, decide, saveText, saveUrl, saveAt, curlDownload, setDir, resetDir, list }
   ctx.effect(() => ctx.provide('dlpath', service))
 
   // ---------- 注册动态工具 ----------
@@ -470,6 +487,7 @@ function apply(ctx) {
     }
     const routeHandler = async (req, res) => {
       try {
+        await whenReady()
         if ((req.method || 'GET').toUpperCase() !== 'GET') {
           res.writeHead(405); res.end('method not allowed'); return
         }
@@ -508,7 +526,7 @@ function apply(ctx) {
         try { res.writeHead(500); res.end('dlpath route error: ' + String(err && err.message || err)) } catch (e) { /* ignore */ }
       }
     }
-    webServer.register({ kind: 'prefix', path: '/dlpath', handler: routeHandler })
+    webCtx.effect(() => webServer.register({ kind: 'prefix', path: '/dlpath', handler: routeHandler }))
 
     // JSON API（供设置页 fetch）
     const jsonApi = (handler) => async (req, res) => {
@@ -530,19 +548,20 @@ function apply(ctx) {
         res.end(text)
       }
     }
-    webServer.register({ kind: 'exact', path: '/dlpath-api/status', handler: jsonApi(async () => status()) })
-    webServer.register({ kind: 'exact', path: '/dlpath-api/set-dir', handler: jsonApi(async (a) => setDir(a && a.dir)) })
-    webServer.register({ kind: 'exact', path: '/dlpath-api/reset', handler: jsonApi(async () => resetDir()) })
-    webServer.register({ kind: 'exact', path: '/dlpath-api/list', handler: jsonApi(async () => list()) })
+    webCtx.effect(() => webServer.register({ kind: 'exact', path: '/dlpath-api/status', handler: jsonApi(async () => status()) }))
+    webCtx.effect(() => webServer.register({ kind: 'exact', path: '/dlpath-api/set-dir', handler: jsonApi(async (a) => setDir(a && a.dir)) }))
+    webCtx.effect(() => webServer.register({ kind: 'exact', path: '/dlpath-api/reset', handler: jsonApi(async () => resetDir()) }))
+    webCtx.effect(() => webServer.register({ kind: 'exact', path: '/dlpath-api/list', handler: jsonApi(async () => list()) }))
   })
 
   // ---------- 初始化 ----------
-  loadConfig().then(async () => {
+  ready = (async () => {
+    await loadConfig()
     defaultDir = await resolveDefaultDir()
     if (dir === join(anchor, 'Downloads') && dir !== defaultDir) dir = defaultDir
     await ensureDir(dir)
     console.log('[dlpath] ready: dir=' + dir + ' anchor=' + anchor)
-  }).catch((err) => {
+  })().catch((err) => {
     console.log('[dlpath] init failed: ' + String(err && err.message || err))
   })
 }
