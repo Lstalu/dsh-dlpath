@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 (2026-12-30)
+
+- 适配 DSH `0.4.0-rc.2`：peerDependencies 升至 `@deepseek-ai/cordis ~4.3.0`、`@deepseek-ai/dsh-tools 0.4.0-rc.2`。
+- curl 兜底改用 0.4 的 `ctx.shell.resolve()` + `ctx.shell.execute()` + `handle.result()`（保留旧 `resolve()` + `run()` 兼容分支），并保留 `timeoutMs` / `sandboxPolicy` 传递。
+- 复核 0.4 的 `ctx.fs`、`ctx.sandboxPolicy`、`ctx.web.fetch`（`body.content`）、`webServer.register`、`defineTool`、`uiWorkspace.pickDirectory()` 与 `settings.section` 插槽契约。
+- 测试更新为 0.4 宿主版本断言与 `execute`/`result` mock，新增 shell 规格断言。
+
 ## 1.1.0 (2026-12-27)
 
 - 适配 DSH `0.3.0-rc.5`：peerDependencies 升至 `@deepseek-ai/cordis ~4.2.1`、`@deepseek-ai/dsh-tools 0.3.0-rc.5`。

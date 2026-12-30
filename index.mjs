@@ -2,7 +2,7 @@
 // 静态 profile 插件：随部署自动加载，无需在「Cordis 插件」面板手动运行。
 // 能力：download_file / dlpath_status / dlpath_set_dir 工具、dlpath 服务、
 // /dlpath/* 文件路由、/dlpath-api/* JSON API（供设置页使用）。
-// 依赖由 DSH 宿主按 peerDependencies 提供（当前支持 0.3.0-rc.5）。
+// 依赖由 DSH 宿主按 peerDependencies 提供（当前支持 0.4.0-rc.2）。
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 const name = 'dlpath'
@@ -269,7 +269,21 @@ function apply(ctx) {
     } catch (err) {
       return { ok: false, reason: 'shell 不可用: ' + String(err && err.message || err) }
     }
-    const run = await shell.run(spec)
+    let run
+    try {
+      if (typeof shell.execute === 'function') {
+        // DSH 0.4: resolve 只产出规格，execute 返回进程句柄，结果通过 handle.result() 取得。
+        const handle = await shell.execute(spec)
+        run = await handle.result()
+      } else if (typeof shell.run === 'function') {
+        // 兼容旧的 resolve + run 宿主实现。
+        run = await shell.run(spec)
+      } else {
+        return { ok: false, reason: '下载通道不可用：宿主 shell 服务既没有 execute 也没有 run' }
+      }
+    } catch (err) {
+      return { ok: false, reason: 'curl 执行失败: ' + String(err && err.message || err) }
+    }
     if (run.exitCode !== 0) {
       const errText = (run.stderr && run.stderr.text ? run.stderr.text : '') || (run.stdout && run.stdout.text ? run.stdout.text : '')
       return { ok: false, reason: 'curl 下载失败（exit ' + run.exitCode + '）: ' + String(errText).slice(0, 300) }

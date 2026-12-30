@@ -1,7 +1,7 @@
 {
   "name": "dsh-dlpath",
   "description": "固定下载路径插件（dlpath）：默认存储位置可在设置页修改；下载自动新建时间戳文件夹；C 盘非必要路径自动重定向。",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "main": "./index.mjs",
   "exports": {
@@ -26,8 +26,8 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.5"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.2"
   },
   "engines": {
     "node": ">=22.13"

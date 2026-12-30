@@ -131,10 +131,15 @@ function createHarness(options = {}) {
   }
   const shell = options.noShell ? undefined : {
     resolve: (spec) => ({ ...spec }),
-    run: async (spec) => {
+    // DSH 0.4 shell contract: execute(spec) returns a handle whose result() resolves the run outcome.
+    execute: async (spec) => {
       calls.shell.push(spec)
-      if (options.onShell) return options.onShell(spec, fs, calls)
-      return { exitCode: 0, stdout: { text: '' }, stderr: { text: '' } }
+      return {
+        result: async () => {
+          if (options.onShell) return options.onShell(spec, fs, calls)
+          return { exitCode: 0, stdout: { text: '' }, stderr: { text: '' } }
+        },
+      }
     },
   }
   const ctx = {
@@ -218,14 +223,14 @@ after(() => {
   // All writable state above is in memory; no temporary files are left behind.
 })
 
-describe('rc5 package and host registration', () => {
-  test('peer ranges match the installed rc5 host family', { skip: !hasHost && 'set DSH_CORE to the DSH resources/app/dsh directory' }, () => {
+describe('0.4 package and host registration', () => {
+  test('peer ranges match the installed 0.4 host family', { skip: !hasHost && 'set DSH_CORE to the unpacked DSH dsh directory' }, () => {
     const hostRoot = join(dshCore, 'node_modules', '@deepseek-ai')
     const readVersion = (name) => JSON.parse(readFileSync(join(hostRoot, name, 'package.json'), 'utf8')).version
-    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], '0.3.0-rc.5')
-    assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '~4.2.1')
-    assert.equal(readVersion('dsh-tools'), '0.3.0-rc.5')
-    assert.equal(readVersion('cordis'), '4.2.1')
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], '0.4.0-rc.2')
+    assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '~4.3.0')
+    assert.equal(readVersion('dsh-tools'), '0.4.0-rc.2')
+    assert.equal(readVersion('cordis'), '4.3.0')
     assert.equal(pkg.dsh.client.platform, 'web')
   })
 
@@ -243,7 +248,7 @@ describe('rc5 package and host registration', () => {
     assert.deepEqual(Object.keys(h.tools), [])
   })
 
-  test('tool schemas pass real rc5 projection and argument/output validation', { skip: !hasHost && 'host tools unavailable' }, () => {
+  test('tool schemas pass real 0.4 projection and argument/output validation', { skip: !hasHost && 'host tools unavailable' }, () => {
     const h = createHarness({ failDrives: new Set(['D', 'E', 'F']) })
     for (const tool of Object.values(h.tools)) {
       assert.doesNotThrow(() => tools.projectToolSchema(tool, true))
@@ -408,6 +413,7 @@ describe('download channels and HTTP routes', () => {
     assert.ok(observed.command.startsWith('curl.exe -sSL --fail'))
     assert.ok(observed.command.includes("'https://example.test/pic.png'"))
     assert.equal(observed.sandboxPolicy.mode, 'danger-full-access')
+    assert.equal(observed.timeoutMs, 310000)
   })
 
   test('curl fallback redirects a non-essential C target and reports the requested original path', async () => {
@@ -554,7 +560,7 @@ function mountClient(uiWorkspace, apiHandler) {
   return { registration, context, react, calls, exported }
 }
 
-describe('rc5 browser client', () => {
+describe('0.4 browser client', () => {
   test('registers under the current module loader, injects uiWorkspace, and uses its picker', async () => {
     const api = (path) => path === '/dlpath-api/status'
       ? { dir: 'G:/Downloads', onC: false, exists: true, configPath: 'G:\\config.json', rule: 'rule text', essential: ['C:\\Windows'] }
